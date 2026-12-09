@@ -127,7 +127,7 @@ def plot_confusion_matrix(model, X, y, threshold=0.5, cross_validate=True,
     fig.text(0.5, 0.01, f"ROC AUC {auc:.2f}", ha="center")
     plt.tight_layout(rect=(0, 0.08, 1, 1))
     if save:
-        plt.savefig(f"ensembles/{name}.png")
+        plt.savefig(f"{name}.png")
     plt.show()
     return cm
 
@@ -246,17 +246,25 @@ if not model_exists("MLP_pytorch"):
 
 # Dummy not saved here since it doesn't take much time to train it
 
-
-
-# Ensemble training
-from sklearn.ensemble import VotingClassifier, StackingClassifier 
-# Ensemble members: the best pipeline from each separate tune_and_evaluate call
 out_knn = joblib.load("models/KNN.joblib")
 out_lr = joblib.load("models/LR.joblib")
 out_mlp = joblib.load("models/MLP_sklearn.joblib")
 out_mlp_pytorch = joblib.load("models/MLP_pytorch.joblib")
 out_rf = joblib.load("models/RF.joblib")
 out_xgb = joblib.load("models/XGB.joblib")
+
+
+# Plot and save the confusion matrices first
+for out, name in zip([out_lr, out_xgb, out_knn, out_mlp, out_rf, out_mlp_pytorch],
+                ["Logistic Regression", "XGBoost", "KNN", "MLP Sklearn", "Random Forest", "MLP pytorch"]):
+    if not Path(f"models/{name}_cm.png").exists():
+        plot_confusion_matrix(out["best_model"], X, y, title=f"{name} (cross-validated)", save=True, name=f"models/{name}_cm")
+
+
+# Ensemble training
+from sklearn.ensemble import VotingClassifier, StackingClassifier 
+# Ensemble members: the best pipeline from each separate tune_and_evaluate call
+
 
 members = [("lr",  out_lr["best_model"]),
            ("rf",  out_rf["best_model"]),
@@ -275,15 +283,18 @@ cv = StratifiedKFold(5, shuffle=True, random_state=seed)
 scoring = ["roc_auc", "recall", "precision", "f1"]
 
 # 1. Score the singles and ensembles on the same folds
-rows = {}
-for name, model in {**singles, **ensembles}.items():
-    r = cross_validate(model, X, y, cv=cv, scoring=scoring)
-    rows[name] = {m: f"{r[f'test_{m}'].mean():.3f} ± {r[f'test_{m}'].std():.3f}" for m in scoring}
-joblib.dump(pd.DataFrame(rows).T.to_string(), "ensembles/overall_data.joblib")
+if not ensemble_exists("overall_data"):
+    rows = {}
+    for name, model in {**singles, **ensembles}.items():
+        r = cross_validate(model, X, y, cv=cv, scoring=scoring)
+        rows[name] = {m: f"{r[f'test_{m}'].mean():.3f} ± {r[f'test_{m}'].std():.3f}" for m in scoring}
+    joblib.dump(pd.DataFrame(rows).T.to_string(), "ensembles/overall_data.joblib")
 
 
 for name, ens in ensembles.items():
-    plot_confusion_matrix(ens, X, y, title=f"{name} (cross-validated)", save=True, name=f"{name}_cm")
+    if not Path(f"ensembles/{name}_cm.png"):
+        plot_confusion_matrix(ens, X, y, title=f"{name} (cross-validated)", save=True, name=f"ensembles/{name}_cm")
+        
     if not ensemble_exists(name):
         joblib.dump(cv_permutation_importance(lambda: clone(ens), X, y, n_repeats=3), f"ensembles/{name}_importance.joblib")
     
